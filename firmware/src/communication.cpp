@@ -11,12 +11,9 @@
 #include "esp32-hal-tinyusb.h"
 #include <LittleFS.h>
 #include "freertos/semphr.h"
-#include <XPowersLib.h>
-#include <Wire.h>
 
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
-
 namespace {
 Status status;
 SemaphoreHandle_t statusLock;
@@ -31,29 +28,22 @@ std::atomic<bool> requestUsbUpdate{false};
 uint8_t pending[64];size_t pendingSize=0,pendingSent=0;
 uint8_t hostPending[64];size_t hostSize=0,hostSent=0;
 
-// 電池管理 (AXP2101)
-static XPowersAXP2101 axp;
-static bool axpReady = false;
+// ── 電池 ADC（GPIO4，官方分壓比 ×2）────────────────────────────
+static bool batteryAdcReady = false;
 
-// 初始化電池 PMU / ADC
 void batteryBegin() {
-    Wire.begin();
-    axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS);
-    // 準備 ADC 後備
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
+    batteryAdcReady = true;
 }
 
-// 讀取電池電壓 (V)
 float batteryVoltage() {
-    if (axpReady) {
-        float v = axp.getBattVoltage() / 1000.0f;
-        if (v > 0.1f) return v;
-    }
-    // 自動 fallback 去 GPIO4 ADC (假設 1:2 分壓)
-    int raw = analogRead(4);
-    return (raw / 4095.0f) * 3.3f * 2.0f;
+    if (!batteryAdcReady) return 0.0f;
+    long sum = 0;
+    for (int i = 0; i < 8; ++i) sum += analogReadMilliVolts(4);
+    return (sum / 8.0f) * 2.0f / 1000.0f;  // mV × 2 → V
 }
+// ──────────────────────────────────────────────────────────────
 
 uint16_t loadBridgeCdcDescriptor(uint8_t* destination, uint8_t* interfaceNumber) {
     const uint8_t name = tinyusb_add_string_descriptor(product::name);
@@ -215,7 +205,7 @@ bool uartSend(const uint8_t* bytes,size_t count){
     return size_t(written)==count;
 }
 void communicationBegin(){
-    batteryBegin(); // ← 初始化電池
+    batteryBegin(); // 初始化電池 ADC
     statusLock=xSemaphoreCreateMutex();requests=xQueueCreate(1,sizeof(Request));configASSERT(statusLock&&requests);
     status.assetOK=assetsBegin();
     status.storageOK=LittleFS.begin(false,"/userdata",5,"userdata");
