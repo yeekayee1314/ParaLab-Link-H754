@@ -14,6 +14,7 @@
 
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
+
 namespace {
 Status status;
 SemaphoreHandle_t statusLock;
