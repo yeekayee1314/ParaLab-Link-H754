@@ -14,6 +14,8 @@
 #include <Preferences.h>
 #include <esp_heap_caps.h>
 
+extern float batteryVoltage();
+
 namespace {
 enum class Scene { Home, Gifts, Worlds, Catalog, Detail, Confirm, Result, More, Bridge, Guide, Settings, ItemLanguage, About, LastItem };
 enum class Action { None, Back, Home, Open, Previous, Next, Favorite, Confirm, Submit, Stop, Rotate, Brightness, ItemLanguage };
@@ -461,8 +463,12 @@ void settingRow(int y, const char* label, const char* value, Action action) {
 
 void settings() {
     const char* levels[] = {"Low", "Medium", "High"};
-    settingRow(54, "Brightness", levels[brightness], Action::Brightness);
-    settingRow(100, "Orientation", rotated ? "180 deg" : "0 deg", Action::Rotate);
+    char voltage[16];
+    float v = batteryVoltage();
+    if (v > 0.1f) snprintf(voltage, sizeof(voltage), "%.2fV", v);
+    else strcpy(voltage, "--");
+    settingRow(54,  "Battery", voltage, Action::None);
+    settingRow(100, "Brightness", levels[brightness], Action::Brightness);
     settingRow(146, "Item names", names::languages[itemLanguage].label, Action::ItemLanguage);
     settingRow(192, "Device information", "About", Action::Open);
 }
