@@ -10,7 +10,11 @@ void ParadiseProtocol::reset(){
     inputOffset=inputSize=0;
     failure="Transfer failed";
 }
-bool ParadiseProtocol::fail(const char* message){failure=message;return false;}
+bool ParadiseProtocol::fail(const char* message){
+    failure=message;
+    Serial.printf("[PROTO FAIL] %s\n", message);   // 新增：失敗時印出原因
+    return false;
+}
 bool ParadiseProtocol::exact(uint8_t* out,size_t count,uint32_t timeout){
     const auto start=millis();
     while(count && !cancelled.load()){
@@ -126,6 +130,7 @@ bool ParadiseProtocol::receive(uint8_t expected,uint8_t* small,size_t cap,size_t
     while(!cancelled.load()){
         const uint32_t elapsed=millis()-start;
         if(elapsed>=wait || !line(text,sizeof(text),wait-elapsed))break;
+        Serial.printf("[RX] %s\n", text);   // 新增：印出實際收到嘅字串
         if(!strcmp(text,"ECHO REQ")){if(!command("ECHO REP"))return fail("UART write failed");continue;}
         if(!strcmp(text,"CAN"))return fail("Paradise cancelled the transfer");
         if(strncmp(text,"PKT ",4))continue;
@@ -170,7 +175,6 @@ bool ParadiseProtocol::gift(uint16_t id){
     if(!send(2,item,2))return false;
     statusMessage("Gift acknowledged. Check Paradise",100);
     delay(100);
-    // Listen for the returned gift and heartbeat together; either may arrive first.
     if(!command("ECHO REQ"))return fail("Gift acknowledged. Check Paradise");
     return receive(0,small,sizeof(small),&size,nullptr,12000,SIZE_MAX,true);
 }
@@ -196,7 +200,6 @@ bool ParadiseProtocol::playdate(const CatalogItem& item){
     delay(1000);statusMessage("Sending friend");if(!send(1,nullptr,item.size+20,&item,true))return false;
     if(!receive(1,small,sizeof(small),&size,nullptr,15000)||size<2)return false;
     if(!receive(1,small,sizeof(small),&size,nullptr,20000)||size<4)return false;
-    // Default is to decline breeding rather than change the user's Tama.
     if((small[2]&1) && (!command("BREED 0") || !sync("1")))return false;
     if(!LittleFS.rename("/received.tmp","/received.bin"))return false;
     return !cancelled.load();
