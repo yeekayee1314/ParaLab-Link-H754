@@ -11,9 +11,12 @@
 #include "esp32-hal-tinyusb.h"
 #include <LittleFS.h>
 #include "freertos/semphr.h"
+#include <XPowersLib.h>
+#include <Wire.h>
 
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
+
 namespace {
 Status status;
 SemaphoreHandle_t statusLock;
@@ -28,6 +31,30 @@ std::atomic<bool> requestUsbUpdate{false};
 uint8_t pending[64];size_t pendingSize=0,pendingSent=0;
 uint8_t hostPending[64];size_t hostSize=0,hostSent=0;
 
+// 電池管理 (AXP2101)
+static XPowersAXP2101 axp;
+static bool axpReady = false;
+
+// 初始化電池 PMU / ADC
+void batteryBegin() {
+    Wire.begin();
+    axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS);
+    // 準備 ADC 後備
+    analogReadResolution(12);
+    analogSetPinAttenuation(4, ADC_11db);
+}
+
+// 讀取電池電壓 (V)
+float batteryVoltage() {
+    if (axpReady) {
+        float v = axp.getBattVoltage() / 1000.0f;
+        if (v > 0.1f) return v;
+    }
+    // 自動 fallback 去 GPIO4 ADC (假設 1:2 分壓)
+    int raw = analogRead(4);
+    return (raw / 4095.0f) * 3.3f * 2.0f;
+}
+
 uint16_t loadBridgeCdcDescriptor(uint8_t* destination, uint8_t* interfaceNumber) {
     const uint8_t name = tinyusb_add_string_descriptor(product::name);
     const uint8_t descriptor[] = {
@@ -39,8 +66,6 @@ uint16_t loadBridgeCdcDescriptor(uint8_t* destination, uint8_t* interfaceNumber)
 }
 
 int bridgeUsbRead(uint8_t* data, size_t size) {
-    // Leave RX in TinyUSB's FIFO until the bridge owns the UART. A full FIFO
-    // backpressures the host instead of dropping bytes into a full Arduino queue.
     return tud_mounted() ? tud_cdc_read(data, size) : 0;
 }
 
@@ -62,7 +87,6 @@ void bridgeTick(){
                 n=bridgeUsbRead(hostPending,sizeof(hostPending));hostSize=n>0?n:0;hostSent=0;
                 if(n>0){usbInBytes.fetch_add(n);trafficPending.store(true);capture.append(hostPending,n,millis());arbiter.hostInput(millis());}
             }
-            // Nonblocking FIFO write keeps UART RX serviced during full-duplex traffic.
             if(hostSent<hostSize){
                 n=uart_tx_chars(UART_NUM_1,(const char*)hostPending+hostSent,hostSize-hostSent);
                 if(n>0){hostSent+=n;uartTxBytes.fetch_add(n);lastTxMs.store(millis());trafficPending.store(true);}
@@ -70,7 +94,6 @@ void bridgeTick(){
             capture.finish(millis());
             xSemaphoreTake(statusLock,portMAX_DELAY);status.replayBytes=capture.busy()?0:capture.size();xSemaphoreGive(statusLock);
             if (!tud_mounted() || !tud_cdc_connected()) {
-                // Without a USB reader, leave the Paradise handshake in UART RX.
                 pendingSize=pendingSent=0;
                 return;
             }
@@ -88,8 +111,6 @@ enum class Acquire { Ready, Cancelled, Busy };
 Acquire acquireLocal(){
     const uint32_t start=millis();statusMessage("Waiting for computer");
     while(!cancelled.load()){
-        // Grant before bridgeTick so an already-queued Tama handshake remains
-        // available to the local protocol when the computer has been idle.
         if(arbiter.canPause(millis(),hostSent<hostSize||bridgeUsbHasInput())){
             if(uart_wait_tx_done(UART_NUM_1,pdMS_TO_TICKS(300))!=ESP_OK)return Acquire::Busy;
             arbiter.pause();mode(Mode::Standalone);return Acquire::Ready;
@@ -101,11 +122,8 @@ Acquire acquireLocal(){
 }
 void releaseLocal(){
     uart_wait_tx_done(UART_NUM_1,pdMS_TO_TICKS(300));
-    // Discard only leftover local responses, never RX while forwarding bridge traffic.
     uart_flush_input(UART_NUM_1);
     arbiter.resume();mode(Mode::Bridge);
-    // USB FIFO is never read during a local transaction: host data stays under
-    // USB backpressure and is forwarded on the next bridgeTick, rather than lost.
 }
 void task(void*){
     Request req;
@@ -144,7 +162,7 @@ void task(void*){
                 }
                 const bool wasCancelled=cancelled.load();
                 if(wasCancelled){const uint8_t cancel[]={'C','A','N','\r','\n'};uartSend(cancel,sizeof(cancel));}
-                releaseLocal(); // Always return UART to the background bridge.
+                releaseLocal();
                 statusResult(ok&&!wasCancelled,wasCancelled?"Cancelled":ok?(req.job==Job::ReplayBytes?"Replay complete":"Send complete"):error);
             }
         }
@@ -156,7 +174,6 @@ void task(void*){
 Status statusSnapshot(){xSemaphoreTake(statusLock,portMAX_DELAY);auto copy=status;xSemaphoreGive(statusLock);return copy;}
 bool takeCommunicationActivity(){
     bool active=trafficPending.exchange(false);
-    // UART events report data even when no computer is draining the RX buffer.
     uart_event_t event;
     for(unsigned i=0;i<16 && xQueueReceive(uartEvents,&event,0)==pdTRUE;++i){
         if(event.type==UART_DATA || event.type==UART_BUFFER_FULL)active=true;
@@ -198,9 +215,9 @@ bool uartSend(const uint8_t* bytes,size_t count){
     return size_t(written)==count;
 }
 void communicationBegin(){
+    batteryBegin(); // ← 初始化電池
     statusLock=xSemaphoreCreateMutex();requests=xQueueCreate(1,sizeof(Request));configASSERT(statusLock&&requests);
     status.assetOK=assetsBegin();
-    // Mount only: never auto-format a user's received ghost partition on failure.
     status.storageOK=LittleFS.begin(false,"/userdata",5,"userdata");
     uart_config_t config{};config.baud_rate=460800;config.data_bits=UART_DATA_8_BITS;config.parity=UART_PARITY_DISABLE;config.stop_bits=UART_STOP_BITS_1;config.flow_ctrl=UART_HW_FLOWCTRL_DISABLE;config.source_clk=UART_SCLK_XTAL;
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1,16384,0,16,&uartEvents,0));ESP_ERROR_CHECK(uart_param_config(UART_NUM_1,&config));ESP_ERROR_CHECK(uart_set_pin(UART_NUM_1,pins::uartTx,pins::uartRx,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE));
@@ -209,16 +226,13 @@ void communicationBegin(){
 }
 
 void communicationUsbBegin() {
-    // Keep the Arduino TinyUSB PID distinct from the ROM USB Serial/JTAG PID.
     USB.PID(0x0002);
     USB.productName(product::name);
-    USB.usbVersion(0x0210); // Advertise BOS support for the WebUSB landing page.
+    USB.usbVersion(0x0210);
     if (tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, loadBridgeCdcDescriptor) != ESP_OK) {
         statusMessage("USB bridge unavailable");
         return;
     }
-
-    // Let the host register a disconnect before the new controller takes over D+/D-.
     const bool padWasEnabled = usb_serial_jtag_ll_pad_backup_and_disable();
     delay(300);
     if (!USB.begin()) {
@@ -228,7 +242,6 @@ void communicationUsbBegin() {
 }
 
 extern "C" void tud_cdc_line_coding_cb(uint8_t interface, const cdc_line_coding_t* coding) {
-    // The bridge uses a fixed UART rate. A 1200-baud USB request is for uploading.
     if (interface != 0) return;
     if (coding->bit_rate == 1200) rebootForUpload.store(true);
     if (coding->bit_rate == 2400) requestUsbUpdate.store(true);
