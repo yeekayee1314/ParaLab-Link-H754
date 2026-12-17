@@ -15,20 +15,6 @@
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-namespace {
-Status status;
-SemaphoreHandle_t statusLock;
-QueueHandle_t requests;
-QueueHandle_t uartEvents;
-std::atomic<bool> trafficPending{false};
-ParadiseProtocol protocol;
-ReplayCapture capture;
-BridgeArbiter arbiter;
-std::atomic<bool> rebootForUpload{false};
-std::atomic<bool> requestUsbUpdate{false};
-uint8_t pending[64];size_t pendingSize=0,pendingSent=0;
-uint8_t hostPending[64];size_t hostSize=0,hostSent=0;
-
 // ── 電池 ADC（GPIO4，官方分壓比 ×2）────────────────────────────
 static bool batteryAdcReady = false;
 
@@ -45,6 +31,20 @@ float batteryVoltage() {
     return (sum / 8.0f) * 2.0f / 1000.0f;  // mV × 2 → V
 }
 // ──────────────────────────────────────────────────────────────
+
+namespace {
+Status status;
+SemaphoreHandle_t statusLock;
+QueueHandle_t requests;
+QueueHandle_t uartEvents;
+std::atomic<bool> trafficPending{false};
+ParadiseProtocol protocol;
+ReplayCapture capture;
+BridgeArbiter arbiter;
+std::atomic<bool> rebootForUpload{false};
+std::atomic<bool> requestUsbUpdate{false};
+uint8_t pending[64];size_t pendingSize=0,pendingSent=0;
+uint8_t hostPending[64];size_t hostSize=0,hostSent=0;
 
 uint16_t loadBridgeCdcDescriptor(uint8_t* destination, uint8_t* interfaceNumber) {
     const uint8_t name = tinyusb_add_string_descriptor(product::name);
