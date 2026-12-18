@@ -11,24 +11,55 @@
 #include "esp32-hal-tinyusb.h"
 #include <LittleFS.h>
 #include "freertos/semphr.h"
+#include <Wire.h>
+#include <XPowersLib.h>
 
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-// ── 電池 ADC（GPIO4，官方分壓比 ×2）────────────────────────────
+// ── 電池 PMU (AXP2101) + GPIO4 ADC 後備 ─────────────────────────
+static XPowersAXP2101 axp;
+static bool axpReady = false;
 static bool batteryAdcReady = false;
 
 void batteryBegin() {
+    // 明確指定 GPIO3/2，同觸控共用同一條 I2C bus
+    Wire.begin(3, 2);
+    axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS);
+
+    if (axpReady) {
+        // 保守設 500mA 充電電流（可按你粒電池規格調整）
+        axp.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_500MA);
+        axp.enableCharger();
+    }
+
+    // 保留 GPIO4 ADC 做後備
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
     batteryAdcReady = true;
 }
 
 float batteryVoltage() {
-    if (!batteryAdcReady) return 0.0f;
-    long sum = 0;
-    for (int i = 0; i < 8; ++i) sum += analogReadMilliVolts(4);
-    return (sum / 8.0f) * 2.0f / 1000.0f;  // mV × 2 → V
+    if (axpReady) {
+        float v = axp.getBattVoltage() / 1000.0f;
+        if (v > 0.1f) return v;
+    }
+    if (batteryAdcReady) {
+        long sum = 0;
+        for (int i = 0; i < 8; ++i) sum += analogReadMilliVolts(4);
+        return (sum / 8.0f) * 2.0f / 1000.0f;
+    }
+    return 0.0f;
+}
+
+const char* batteryStatusLabel() {
+    if (axpReady) {
+        if (!axp.isBatteryConnect()) return "PC";
+        if (axp.isCharging()) return "Charge";
+        return "Battery";
+    }
+    if (tud_mounted()) return "PC";
+    return "Battery";
 }
 // ──────────────────────────────────────────────────────────────
 
@@ -206,7 +237,7 @@ bool uartSend(const uint8_t* bytes,size_t count){
     return size_t(written)==count;
 }
 void communicationBegin(){
-    batteryBegin(); // 初始化電池 ADC
+    batteryBegin();
     statusLock=xSemaphoreCreateMutex();requests=xQueueCreate(1,sizeof(Request));configASSERT(statusLock&&requests);
     status.assetOK=assetsBegin();
     status.storageOK=LittleFS.begin(false,"/userdata",5,"userdata");
