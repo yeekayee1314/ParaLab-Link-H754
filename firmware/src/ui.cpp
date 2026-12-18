@@ -15,6 +15,7 @@
 #include <esp_heap_caps.h>
 
 extern float batteryVoltage();
+extern const char* batteryStatusLabel();
 
 namespace {
 enum class Scene { Home, Gifts, Worlds, Catalog, Detail, Confirm, Result, More, Bridge, Guide, Settings, ItemLanguage, About, LastItem };
@@ -298,7 +299,6 @@ void pageControls() {
         if (hasNext) target({nextPage.x, nextPage.y, nextPage.w + rightInset, nextPage.h}, Action::Next);
     }
 }
-
 template <size_t count>
 void choices(const char* const (&options)[count], bool home = false) {
     paging(count, choicePageSize);
@@ -430,7 +430,6 @@ void result() {
     if (status.busy) button(primaryAction, cancelled.load() ? "Stopping" : "Stop", Action::Stop);
     else button(secondaryAction, status.success ? "Done" : "Close", Action::Back, status.success);
 }
-
 void counter(const char* label, uint32_t bytes, int x) {
     surface({x, 90, 128, 86}, PANEL);
     text(label, x + 10, 102, 108, CYAN);
@@ -461,13 +460,29 @@ void settingRow(int y, const char* label, const char* value, Action action) {
     target(row, action);
 }
 
+void refreshBatteryRow() {
+    char voltage[16];
+    float v = batteryVoltage();
+    if (v > 0.1f) snprintf(voltage, sizeof(voltage), "%.2fV", v);
+    else strcpy(voltage, "--");
+
+    constexpr int y = 54;
+    constexpr int valueWidth = 164, valueX = pagedContentRight - valueWidth;
+    const Rect row{contentLeft, y, pagedContentRight - contentLeft, 42};
+    surface(row, PANEL);
+    text(batteryStatusLabel(), 24, y + 5, valueX - 32, INK, 2);
+    const Rect control{valueX, y + 2, valueWidth - 2, 38};
+    surface(control, SELECT);
+    center(voltage, control, INK, textWidth(voltage, 2) <= control.w - 12 ? 2 : 1);
+}
+
 void settings() {
     const char* levels[] = {"Low", "Medium", "High"};
     char voltage[16];
     float v = batteryVoltage();
     if (v > 0.1f) snprintf(voltage, sizeof(voltage), "%.2fV", v);
     else strcpy(voltage, "--");
-    settingRow(54,  "Battery", voltage, Action::None);
+    settingRow(54,  batteryStatusLabel(), voltage, Action::None);
     settingRow(100, "Brightness", levels[brightness], Action::Brightness);
     settingRow(146, "Item names", names::languages[itemLanguage].label, Action::ItemLanguage);
     settingRow(192, "Device information", "About", Action::Open);
@@ -778,6 +793,8 @@ void uiTick() {
     const bool traffic = takeCommunicationActivity();
     if (touchInterrupt || contact || released || bootPressed || traffic) lastActivityMs = now;
 
+    const uint32_t idleTimeout = (strcmp(batteryStatusLabel(), "Charge") == 0) ? 10000 : displayIdleMs;
+
     if (!screenOn) {
         if ((touchInterrupt || contact) && sample.event != panel::Touch::Release) {
             wakeTouchGuard = true;
@@ -785,19 +802,17 @@ void uiTick() {
         }
         if (sample.event == panel::Touch::Release) wakeTouchGuard = false;
         if (bootPressed) bootButton.begin(false, now);
-        if (uint32_t(now - lastActivityMs) >= displayIdleMs || !panel::setDisplayOn(true, brightness)) return;
+        if (uint32_t(now - lastActivityMs) >= idleTimeout || !panel::setDisplayOn(true, brightness)) return;
         screenOn = true;
         dirty = true;
     } else {
         if (wakeTouchGuard) {
-            // A short tap may only leave an interrupt and no readable release report.
             if (contact) lastWakeContact = now;
             else if (sample.event == panel::Touch::Release || uint32_t(now - lastWakeContact) >= 120)
                 wakeTouchGuard = false;
         }
         if (!wakeTouchGuard) readTouch(sample, now);
-        if (uint32_t(now - lastActivityMs) >= displayIdleMs) {
-            // Keep the controller responsive and make all OLED pixels black.
+        if (uint32_t(now - lastActivityMs) >= idleTimeout) {
             panel::setDisplayOn(false, brightness);
             fill({0, 0, panel::width, panel::height}, 0);
             panel::present(frame, rotated);
@@ -859,6 +874,15 @@ void uiTick() {
     if (holdChanged) {
         drawPageArrow(previousPage, true, page.number > 0);
         panel::presentRows(frame, rotated, previousPage.y, previousPage.y + previousPage.h);
+    }
+
+    if (screenOn && page.scene == Scene::Settings) {
+        static uint32_t lastBatteryPaint = 0;
+        if (now - lastBatteryPaint >= 1000) {
+            lastBatteryPaint = now;
+            refreshBatteryRow();
+            panel::presentRows(frame, rotated, 54, 96);
+        }
     }
 }
 
