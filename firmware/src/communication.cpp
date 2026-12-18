@@ -1,5 +1,6 @@
 #include "core.h"
 #include "board_pins.h"
+#include "panel.h"
 #include "protocol.h"
 #include "replay_capture.h"
 #include "bridge_arbiter.h"
@@ -11,33 +12,27 @@
 #include "esp32-hal-tinyusb.h"
 #include <LittleFS.h>
 #include "freertos/semphr.h"
-#include <Wire.h>
-#include <XPowersLib.h>
 
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-// ── 電池 PMU (SY6970 / BQ25896，用 XPowersPPM) + GPIO4 ADC 後備 ──
-static XPowersPPM pmu;
+// ── 電池 PMU（用官方 SensorLib PMIC 介面）────────────────────────
+static PmicBase* pmu = nullptr;
 static bool pmuReady = false;
 static bool batteryAdcReady = false;
 
 void batteryBegin() {
-    Wire.begin(3, 2);
-    // XPowersPPM 用於 SY6970 / BQ25896，SDA=3, SCL=2
-    pmuReady = pmu.init(Wire, 3, 2, SY6970_SLAVE_ADDRESS);
+    pmu = panel::pmic();
+    pmuReady = (pmu != nullptr && pmu->getCharger() != nullptr);
 
     if (pmuReady) {
-        pmu.setSysPowerDownVoltage(3300);
-        pmu.setInputCurrentLimit(3250);
-        pmu.disableCurrentLimitPin();
-        pmu.setPrechargeCurr(64);
-        pmu.setChargerConstantCurr(1024);  // 設 1024mA 快充
-        pmu.enableMeasure();
-        pmu.enableCharge();                // 開啟充電
+        auto &charger = *pmu->getCharger();
+        charger.setChargeVoltage(4208);
+        charger.setPreChargeCurrent(64);
+        charger.setFastChargeCurrent(832);
+        charger.enableCharging(true);
     }
 
-    // 保留 GPIO4 ADC 做後備
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
     batteryAdcReady = true;
@@ -45,8 +40,10 @@ void batteryBegin() {
 
 float batteryVoltage() {
     if (pmuReady) {
-        float v = pmu.getBattVoltage() / 1000.0f;
-        if (v > 0.1f) return v;
+        float v = 0;
+        if (pmu->getAdc().read(PmicAdcBase::Channel::BAT_VOLTAGE, v) && v > 100) {
+            return v / 1000.0f;
+        }
     }
     if (batteryAdcReady) {
         long sum = 0;
@@ -58,9 +55,9 @@ float batteryVoltage() {
 
 const char* batteryStatusLabel() {
     if (pmuReady) {
-        if (!pmu.isBatteryConnect()) return "PC";
-        if (pmu.isCharging()) return "Charge";
-        return "Battery";
+        const auto st = pmu->getCharger()->getStatus();
+        if (!st.vbusPresent) return "Battery";
+        return st.charging ? "Charge" : "Battery";
     }
     if (tud_mounted()) return "PC";
     return "Battery";
