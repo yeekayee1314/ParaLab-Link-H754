@@ -36,5 +36,7 @@ bool assetRead(unsigned record, uint8_t* out, size_t capacity);
 bool assetRange(const CatalogItem& item, size_t offset, uint8_t* out, size_t count);
 bool uartSend(const uint8_t* bytes, size_t count);
 
-// 電池電壓（ADC）
+// 電池 / 充電狀態（PMU + ADC 後備）
+void batteryBegin();
 float batteryVoltage();
+const char* batteryStatusLabel();
