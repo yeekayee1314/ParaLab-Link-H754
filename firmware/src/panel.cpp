@@ -112,6 +112,14 @@ panel::Touch panel::touch(bool rotated) {
     return {Touch::None, 0, 0};
 }
 
-PmicBase* panel::pmic() {
-    return amoled.pmic();
+uint16_t panel::batteryVoltageMv() {
+    return amoled.getBattVoltage();
+}
+
+bool panel::isCharging() {
+    return amoled.isCharging();
+}
+
+bool panel::isBatteryConnected() {
+    return amoled.isBatteryConnect();
 }
