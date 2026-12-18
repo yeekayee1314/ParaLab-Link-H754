@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <SensorLib.h>
 
 namespace panel {
 constexpr int width = 536;
@@ -17,4 +18,5 @@ void setBrightness(unsigned level);
 void present(const uint16_t* pixels, bool rotated);
 void presentRows(const uint16_t* pixels, bool rotated, int top, int bottom);
 Touch touch(bool rotated);
+PmicBase* pmic();
 }
