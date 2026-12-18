@@ -17,32 +17,35 @@
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-// ── 電池 PMU (AXP2101) + GPIO4 ADC 後備 ─────────────────────────
-static XPowersAXP2101 axp;
-static bool axpReady = false;
+// ── 電池 PMU (SY6970 / BQ25896) + GPIO4 ADC 後備 ───────────────
+static XPowersSY6970 pmu;
+static bool pmuReady = false;
 static bool batteryAdcReady = false;
 
 void batteryBegin() {
     Wire.begin(3, 2);
-    axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS, 3, 2);
+    // SY6970 初始化（SDA=3, SCL=2）
+    pmuReady = pmu.init(Wire, 3, 2, SY6970_SLAVE_ADDRESS);
 
-    if (axpReady) {
-        axp.setPrechargeCurr(XPOWERS_AXP2101_PRECHARGE_50MA);
-        axp.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_500MA);
-        axp.setChargerTerminationCurr(XPOWERS_AXP2101_CHG_ITERM_25MA);
-        axp.setChargeTargetVoltage(XPOWERS_AXP2101_CHG_VOL_4V2);
-        axp.enableBattDetection();
-        axp.enableBattVoltageMeasure();
+    if (pmuReady) {
+        pmu.setSysPowerDownVoltage(3300);
+        pmu.setInputCurrentLimit(3250);
+        pmu.disableCurrentLimitPin();
+        pmu.setPrechargeCurr(64);
+        pmu.setChargerConstantCurr(1024);  // 設 1024mA 快充
+        pmu.enableMeasure();
+        pmu.enableCharge();                // 開啟充電
     }
 
+    // 保留 GPIO4 ADC 做後備
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
     batteryAdcReady = true;
 }
 
 float batteryVoltage() {
-    if (axpReady) {
-        float v = axp.getBattVoltage() / 1000.0f;
+    if (pmuReady) {
+        float v = pmu.getBattVoltage() / 1000.0f;
         if (v > 0.1f) return v;
     }
     if (batteryAdcReady) {
@@ -54,9 +57,9 @@ float batteryVoltage() {
 }
 
 const char* batteryStatusLabel() {
-    if (axpReady) {
-        if (!axp.isBatteryConnect()) return "PC";
-        if (axp.isCharging()) return "Charge";
+    if (pmuReady) {
+        if (!pmu.isBatteryConnect()) return "PC";
+        if (pmu.isCharging()) return "Charge";
         return "Battery";
     }
     if (tud_mounted()) return "PC";
