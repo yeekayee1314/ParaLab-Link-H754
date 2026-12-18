@@ -24,17 +24,17 @@ static bool batteryAdcReady = false;
 
 void batteryBegin() {
     Wire.begin(3, 2);
-    // XPowersLib 需要 4 個參數：Wire, 地址, SDA, SCL
     axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS, 3, 2);
 
     if (axpReady) {
+        axp.setPrechargeCurr(XPOWERS_AXP2101_PRECHARGE_50MA);
         axp.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_500MA);
-        axp.enableCharge();
+        axp.setChargerTerminationCurr(XPOWERS_AXP2101_CHG_ITERM_25MA);
+        axp.setChargeTargetVoltage(XPOWERS_AXP2101_CHG_VOL_4V2);
         axp.enableBattDetection();
         axp.enableBattVoltageMeasure();
     }
 
-    // 保留 GPIO4 ADC 做後備
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
     batteryAdcReady = true;
