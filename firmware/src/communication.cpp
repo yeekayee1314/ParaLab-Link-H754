@@ -17,14 +17,14 @@
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-// ── 電池 PMU (SY6970 / BQ25896) + GPIO4 ADC 後備 ───────────────
-static XPowersSY6970 pmu;
+// ── 電池 PMU (SY6970 / BQ25896，用 XPowersPPM) + GPIO4 ADC 後備 ──
+static XPowersPPM pmu;
 static bool pmuReady = false;
 static bool batteryAdcReady = false;
 
 void batteryBegin() {
     Wire.begin(3, 2);
-    // SY6970 初始化（SDA=3, SCL=2）
+    // XPowersPPM 用於 SY6970 / BQ25896，SDA=3, SCL=2
     pmuReady = pmu.init(Wire, 3, 2, SY6970_SLAVE_ADDRESS);
 
     if (pmuReady) {
