@@ -18,7 +18,6 @@ bool panel::begin() {
             return false;
         }
     }
-    // Keep native orientation (0 or 2) so 536x240 buffer maps 1:1 without coordinate scramble
     amoled.setRotation(1);
     amoled.setBrightness(0xA0);
 
@@ -49,12 +48,10 @@ void panel::present(const uint16_t* pixels, bool rotated) {
 
 void panel::presentRows(const uint16_t* pixels, bool rotated, int top, int bottom) {
     if (!frameBuf) return;
-    // Check actual hardware width/height from amoled driver
     const int hwW = amoled.width();
     const int hwH = amoled.height();
 
     if (hwW == width && hwH == height) {
-        // Landscape 536x240 direct mapping with byte-swap
         for (int y = top; y < bottom; ++y) {
             const uint16_t* srcRow = rotated ? (pixels + (height - 1 - y) * width) : (pixels + y * width);
             uint16_t* dstRow = frameBuf + (y - top) * width;
@@ -65,7 +62,6 @@ void panel::presentRows(const uint16_t* pixels, bool rotated, int top, int botto
         }
         amoled.pushColors(0, top, width, bottom - top, frameBuf);
     } else {
-        // Hardware is Portrait 240x536: transpose (x, y) -> (239 - y, x)
         for (int y = top; y < bottom; ++y) {
             const uint16_t* srcRow = rotated ? (pixels + (height - 1 - y) * width) : (pixels + y * width);
             for (int x = 0; x < width; ++x) {
@@ -89,7 +85,6 @@ panel::Touch panel::touch(bool rotated) {
     uint8_t touched = amoled.getPoint(&rx, &ry);
     if (touched > 0) {
         int x = rx, y = ry;
-        // If hardware reports portrait coordinates (width 240, height 536), map to 536x240
         if (amoled.width() < amoled.height()) {
             x = ry;
             y = height - 1 - rx;
@@ -115,4 +110,8 @@ panel::Touch panel::touch(bool rotated) {
         return {Touch::Release, lastTouchX, lastTouchY};
     }
     return {Touch::None, 0, 0};
+}
+
+PmicBase* panel::pmic() {
+    return amoled.pmic();
 }
