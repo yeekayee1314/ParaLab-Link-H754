@@ -16,50 +16,24 @@
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-// ── 電池 PMU（用官方 SensorLib PMIC 介面）────────────────────────
-static PmicBase* pmu = nullptr;
-static bool pmuReady = false;
-static bool batteryAdcReady = false;
-
+// ── 電池（經 panel 取 LilyGo PMU 狀態）+ GPIO4 ADC 後備 ─────────
 void batteryBegin() {
-    pmu = panel::pmic();
-    pmuReady = (pmu != nullptr && pmu->getCharger() != nullptr);
-
-    if (pmuReady) {
-        auto &charger = *pmu->getCharger();
-        charger.setChargeVoltage(4208);
-        charger.setPreChargeCurrent(64);
-        charger.setFastChargeCurrent(832);
-        charger.enableCharging(true);
-    }
-
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
-    batteryAdcReady = true;
 }
 
 float batteryVoltage() {
-    if (pmuReady) {
-        float v = 0;
-        if (pmu->getAdc().read(PmicAdcBase::Channel::BAT_VOLTAGE, v) && v > 100) {
-            return v / 1000.0f;
-        }
-    }
-    if (batteryAdcReady) {
-        long sum = 0;
-        for (int i = 0; i < 8; ++i) sum += analogReadMilliVolts(4);
-        return (sum / 8.0f) * 2.0f / 1000.0f;
-    }
-    return 0.0f;
+    uint16_t mv = panel::batteryVoltageMv();
+    if (mv > 100) return mv / 1000.0f;
+
+    long sum = 0;
+    for (int i = 0; i < 8; ++i) sum += analogReadMilliVolts(4);
+    return (sum / 8.0f) * 2.0f / 1000.0f;
 }
 
 const char* batteryStatusLabel() {
-    if (pmuReady) {
-        const auto st = pmu->getCharger()->getStatus();
-        if (!st.vbusPresent) return "Battery";
-        return st.charging ? "Charge" : "Battery";
-    }
-    if (tud_mounted()) return "PC";
+    if (!panel::isBatteryConnected()) return "PC";
+    if (panel::isCharging()) return "Charge";
     return "Battery";
 }
 // ──────────────────────────────────────────────────────────────
