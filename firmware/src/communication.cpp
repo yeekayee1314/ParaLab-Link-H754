@@ -23,14 +23,15 @@ static bool axpReady = false;
 static bool batteryAdcReady = false;
 
 void batteryBegin() {
-    // 明確指定 GPIO3/2，同觸控共用同一條 I2C bus
     Wire.begin(3, 2);
-    axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS);
+    // XPowersLib 需要 4 個參數：Wire, 地址, SDA, SCL
+    axpReady = axp.begin(Wire, AXP2101_SLAVE_ADDRESS, 3, 2);
 
     if (axpReady) {
-        // 保守設 500mA 充電電流（可按你粒電池規格調整）
         axp.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_500MA);
-        axp.enableCharger();
+        axp.enableCharge();
+        axp.enableBattDetection();
+        axp.enableBattVoltageMeasure();
     }
 
     // 保留 GPIO4 ADC 做後備
