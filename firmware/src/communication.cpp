@@ -32,9 +32,9 @@ float batteryVoltage() {
 }
 
 const char* batteryStatusLabel() {
-    if (!panel::isBatteryConnected()) return "PC";
     if (panel::isCharging()) return "Charge";
-    return "Battery";
+    if (batteryVoltage() > 2.5f) return "Battery";
+    return "PC";
 }
 // ──────────────────────────────────────────────────────────────
 
