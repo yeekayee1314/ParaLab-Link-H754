@@ -16,7 +16,6 @@
 std::atomic<bool> cancelled{false};
 std::atomic<uint32_t> usbInBytes{0},uartTxBytes{0},uartRxBytes{0},usbOutBytes{0},lastTxMs{0},lastRxMs{0};
 
-// ── 電池（經 panel 取 LilyGo PMU 狀態）+ GPIO4 ADC 後備 ─────────
 void batteryBegin() {
     analogReadResolution(12);
     analogSetPinAttenuation(4, ADC_11db);
@@ -32,11 +31,10 @@ float batteryVoltage() {
 }
 
 const char* batteryStatusLabel() {
-    static char buf[24];
-    snprintf(buf, sizeof(buf), "C%d B%d", panel::isCharging() ? 1 : 0, panel::isBatteryConnected() ? 1 : 0);
-    return buf;
+    if (panel::isCharging()) return "Charge";
+    if (panel::isVbusPresent()) return "PC";
+    return "Battery";
 }
-// ──────────────────────────────────────────────────────────────
 
 namespace {
 Status status;
