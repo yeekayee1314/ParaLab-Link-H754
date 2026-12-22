@@ -18,8 +18,8 @@ void present(const uint16_t* pixels, bool rotated);
 void presentRows(const uint16_t* pixels, bool rotated, int top, int bottom);
 Touch touch(bool rotated);
 
-// 電池 / PMU 狀態（由 LilyGo_AMOLED 封裝提供）
 uint16_t batteryVoltageMv();
 bool isCharging();
 bool isBatteryConnected();
+bool isVbusPresent();
 }
