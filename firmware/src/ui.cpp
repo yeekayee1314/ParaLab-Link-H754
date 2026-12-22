@@ -805,6 +805,13 @@ void uiTick() {
             fill({0, 0, panel::width, panel::height}, 0);
             panel::present(frame, rotated);
             delay(100);
+
+            // 等用戶鬆開 BOOT，避免一入睡即被 GPIO0 低電平喚醒
+            while (digitalRead(bootPin) == LOW) {
+                delay(10);
+            }
+            delay(50);
+
             esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);
             esp_deep_sleep_start();
         }
