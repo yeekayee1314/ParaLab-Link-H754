@@ -21,7 +21,7 @@ bool panel::begin() {
     amoled.setRotation(1);
     amoled.setBrightness(0xA0);
 
-    // 初始化 PMU 充電設定（用官方 SensorLib PMIC 介面）
+    // 設定 PMU 充電參數
     auto pmu = amoled.pmic();
     if (pmu && pmu->getCharger()) {
         auto &charger = *pmu->getCharger();
@@ -139,8 +139,13 @@ bool panel::isCharging() {
     return pmu->getCharger()->getStatus().charging;
 }
 
-bool panel::isBatteryConnected() {
+bool panel::isVbusPresent() {
     auto pmu = amoled.pmic();
     if (!pmu || !pmu->getCharger()) return false;
-    return !pmu->getCharger()->getStatus().vbusPresent;
+    return pmu->getCharger()->getStatus().vbusPresent;
+}
+
+bool panel::isBatteryConnected() {
+    // 用電壓判斷有冇電池（> 2.5V 當有）
+    return batteryVoltageMv() > 2500;
 }
