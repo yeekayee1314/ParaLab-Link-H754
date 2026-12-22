@@ -21,6 +21,16 @@ bool panel::begin() {
     amoled.setRotation(1);
     amoled.setBrightness(0xA0);
 
+    // 初始化 PMU 充電設定（用官方 SensorLib PMIC 介面）
+    auto pmu = amoled.pmic();
+    if (pmu && pmu->getCharger()) {
+        auto &charger = *pmu->getCharger();
+        charger.setChargeVoltage(4208);
+        charger.setPreChargeCurrent(64);
+        charger.setFastChargeCurrent(832);
+        charger.enableCharging(true);
+    }
+
     frameBuf = static_cast<uint16_t*>(heap_caps_malloc(width * height * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!frameBuf) {
         frameBuf = static_cast<uint16_t*>(malloc(width * height * sizeof(uint16_t)));
@@ -113,13 +123,24 @@ panel::Touch panel::touch(bool rotated) {
 }
 
 uint16_t panel::batteryVoltageMv() {
+    auto pmu = amoled.pmic();
+    if (pmu) {
+        float v = 0;
+        if (pmu->getAdc().read(PmicAdcBase::Channel::BAT_VOLTAGE, v) && v > 100) {
+            return static_cast<uint16_t>(v);
+        }
+    }
     return amoled.getBattVoltage();
 }
 
 bool panel::isCharging() {
-    return amoled.isCharging();
+    auto pmu = amoled.pmic();
+    if (!pmu || !pmu->getCharger()) return false;
+    return pmu->getCharger()->getStatus().charging;
 }
 
 bool panel::isBatteryConnected() {
-    return amoled.isBatteryConnect();
+    auto pmu = amoled.pmic();
+    if (!pmu || !pmu->getCharger()) return false;
+    return !pmu->getCharger()->getStatus().vbusPresent;
 }
