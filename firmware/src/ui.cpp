@@ -13,6 +13,7 @@
 #include <cstring>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_sleep.h>
 
 extern float batteryVoltage();
 extern const char* batteryStatusLabel();
@@ -88,7 +89,7 @@ uint16_t* frame;
 uint8_t favorites[(catalogCount + 7) / 8]{};
 uint16_t imagePixels[32 * 32];
 bool rotated, dirty, touching, dragged, ignoreUntilRelease;
-bool screenOn, wakeTouchGuard, manualSleep;
+bool screenOn, wakeTouchGuard;
 uint32_t lastActivityMs, lastWakeContact;
 unsigned brightness;
 unsigned holdStep;
@@ -258,9 +259,6 @@ void header(const char* title, uint32_t now) {
     text(title, titleX, 9, titleWidth, INK, titleSize);
     center(product::hardwareVersion, versionArea, MUTED);
     trafficIndicators(now);
-    if (strcmp(batteryStatusLabel(), "Charge") == 0) {
-        fill({428, 21, 6, 6}, GREEN);
-    }
 }
 
 Rect tile(unsigned i) {
@@ -753,7 +751,6 @@ void uiBegin() {
     render(millis());
     panel::setBrightness(brightness);
     screenOn = true;
-    manualSleep = false;
     lastActivityMs = millis();
 }
 
@@ -798,35 +795,21 @@ void uiTick() {
     const bool traffic = takeCommunicationActivity();
     if (touchInterrupt || contact || released || bootPressed || traffic) lastActivityMs = now;
 
+    // 長按 BOOT 3 秒 → 進入 deep sleep（GPIO0 低電平喚醒）
     static uint32_t bootHoldStart = 0;
     if (bootPressed) {
         if (bootHoldStart == 0) bootHoldStart = now;
         if (now - bootHoldStart >= bootSleepHoldMs) {
             bootHoldStart = 0;
-            manualSleep = !manualSleep;
-            if (manualSleep) {
-                touching = false;
-                ignoreUntilRelease = true;
-                panel::setDisplayOn(true, brightness); // keep panel on for green dot
-                fill({0, 0, panel::width, panel::height}, 0);
-                if (strcmp(batteryStatusLabel(), "Charge") == 0) {
-                    fill({panel::width - 14, 8, 8, 8}, GREEN);
-                }
-                panel::present(frame, rotated);
-                screenOn = false;
-            } else {
-                panel::setDisplayOn(true, brightness);
-                screenOn = true;
-                dirty = true;
-            }
-            return;
+            panel::setDisplayOn(false, brightness);
+            fill({0, 0, panel::width, panel::height}, 0);
+            panel::present(frame, rotated);
+            delay(100);
+            esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);
+            esp_deep_sleep_start();
         }
     } else {
         bootHoldStart = 0;
-    }
-
-    if (manualSleep) {
-        return;
     }
 
     const uint32_t idleTimeout = (strcmp(batteryStatusLabel(), "Charge") == 0) ? 10000 : displayIdleMs;
