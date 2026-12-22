@@ -42,6 +42,7 @@ constexpr int pageButtonLeft = panel::width - rightInset - pageButtonWidth;
 constexpr int pagedContentRight = pageButtonLeft - columnGap;
 constexpr uint32_t backHoldMs = 650;
 constexpr uint32_t displayIdleMs = 30000;
+constexpr uint32_t bootSleepHoldMs = 3000;
 constexpr Rect versionArea{318, 0, 118, 50};
 constexpr Rect previousPage{pageButtonLeft, bodyTop, pageButtonWidth, rowHeight};
 constexpr Rect nextPage{pageButtonLeft, bodyTop + rowHeight + rowGap, pageButtonWidth, rowHeight};
@@ -87,7 +88,7 @@ uint16_t* frame;
 uint8_t favorites[(catalogCount + 7) / 8]{};
 uint16_t imagePixels[32 * 32];
 bool rotated, dirty, touching, dragged, ignoreUntilRelease;
-bool screenOn, wakeTouchGuard;
+bool screenOn, wakeTouchGuard, manualSleep;
 uint32_t lastActivityMs, lastWakeContact;
 unsigned brightness;
 unsigned holdStep;
@@ -257,6 +258,9 @@ void header(const char* title, uint32_t now) {
     text(title, titleX, 9, titleWidth, INK, titleSize);
     center(product::hardwareVersion, versionArea, MUTED);
     trafficIndicators(now);
+    if (strcmp(batteryStatusLabel(), "Charge") == 0) {
+        fill({428, 21, 6, 6}, GREEN);
+    }
 }
 
 Rect tile(unsigned i) {
@@ -299,7 +303,7 @@ void pageControls() {
         if (hasNext) target({nextPage.x, nextPage.y, nextPage.w + rightInset, nextPage.h}, Action::Next);
     }
 }
-template <size_t count>
+    template <size_t count>
 void choices(const char* const (&options)[count], bool home = false) {
     paging(count, choicePageSize);
     const unsigned start = page.number * choicePageSize;
@@ -430,7 +434,7 @@ void result() {
     if (status.busy) button(primaryAction, cancelled.load() ? "Stopping" : "Stop", Action::Stop);
     else button(secondaryAction, status.success ? "Done" : "Close", Action::Back, status.success);
 }
-void counter(const char* label, uint32_t bytes, int x) {
+    void counter(const char* label, uint32_t bytes, int x) {
     surface({x, 90, 128, 86}, PANEL);
     text(label, x + 10, 102, 108, CYAN);
     char value[24];
@@ -749,6 +753,7 @@ void uiBegin() {
     render(millis());
     panel::setBrightness(brightness);
     screenOn = true;
+    manualSleep = false;
     lastActivityMs = millis();
 }
 
@@ -793,6 +798,37 @@ void uiTick() {
     const bool traffic = takeCommunicationActivity();
     if (touchInterrupt || contact || released || bootPressed || traffic) lastActivityMs = now;
 
+    static uint32_t bootHoldStart = 0;
+    if (bootPressed) {
+        if (bootHoldStart == 0) bootHoldStart = now;
+        if (now - bootHoldStart >= bootSleepHoldMs) {
+            bootHoldStart = 0;
+            manualSleep = !manualSleep;
+            if (manualSleep) {
+                touching = false;
+                ignoreUntilRelease = true;
+                panel::setDisplayOn(true, brightness); // keep panel on for green dot
+                fill({0, 0, panel::width, panel::height}, 0);
+                if (strcmp(batteryStatusLabel(), "Charge") == 0) {
+                    fill({panel::width - 14, 8, 8, 8}, GREEN);
+                }
+                panel::present(frame, rotated);
+                screenOn = false;
+            } else {
+                panel::setDisplayOn(true, brightness);
+                screenOn = true;
+                dirty = true;
+            }
+            return;
+        }
+    } else {
+        bootHoldStart = 0;
+    }
+
+    if (manualSleep) {
+        return;
+    }
+
     const uint32_t idleTimeout = (strcmp(batteryStatusLabel(), "Charge") == 0) ? 10000 : displayIdleMs;
 
     if (!screenOn) {
@@ -813,8 +849,11 @@ void uiTick() {
         }
         if (!wakeTouchGuard) readTouch(sample, now);
         if (uint32_t(now - lastActivityMs) >= idleTimeout) {
-            panel::setDisplayOn(false, brightness);
             fill({0, 0, panel::width, panel::height}, 0);
+            if (strcmp(batteryStatusLabel(), "Charge") == 0) {
+                fill({panel::width - 14, 8, 8, 8}, GREEN);
+            }
+            panel::setDisplayOn(true, brightness);
             panel::present(frame, rotated);
             screenOn = false;
             touching = false;
